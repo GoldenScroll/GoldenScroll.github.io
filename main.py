@@ -9,6 +9,7 @@ import threading
 import time
 import textwrap
 import json
+import asyncio
 
 import pygame
 
@@ -4218,6 +4219,7 @@ class Game(ConfigMixin, InputMixin, DemoMixin, CardsMixin, SettingsMixin, ViewMi
         self.cfg = CFG
         CFG.clear()
         CFG.update(sanitize_cfg(saved.get('cfg')))
+        
         CFG['preset'] = detect_preset(CFG) if CFG['preset'] != 5 else 5
         self.binds = sanitize_binds(saved.get('binds'))
         hi = saved.get('hi', 0)
@@ -5493,11 +5495,8 @@ class Game(ConfigMixin, InputMixin, DemoMixin, CardsMixin, SettingsMixin, ViewMi
 # ------------------------------------------------------------------------------
 # 11. ENTRY POINT
 # ------------------------------------------------------------------------------
-def main():
-    try:
-        pygame.mixer.pre_init(SR, -16, 1, 512)
-    except Exception:                                     # noqa
-        pass
+async def main():
+
     pygame.init()
     pygame.display.set_caption('NEON RIFT')
     flags = pygame.SCALED | pygame.FULLSCREEN
@@ -5507,11 +5506,14 @@ def main():
         screen = pygame.display.set_mode((W, H), flags)
     game = Game(screen)
     clock = pygame.time.Clock()
+    is_web = sys.platform == "emscripten"
+
     while game.running:
-        dt = clock.tick(game.fps_cap) / 1000.0
+        dt = clock.tick(0 if is_web else game.fps_cap) / 1000.0
         game.frame(dt)
+        await asyncio.sleep(0)
     game.save()
     pygame.quit()
 
 if __name__ == '__main__':
-    main()
+    asyncio.run(main())
