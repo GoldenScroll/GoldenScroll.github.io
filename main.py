@@ -117,357 +117,6 @@ def seg_dist(px, py, ax, ay, bx, by):
 
 
 # ------------------------------------------------------------------------------
-# 2. PROCEDURAL AUDIO
-# ------------------------------------------------------------------------------
-SR = 22050
-
-
-def _sweep(dur, f0, f1, wave='sine', vol=0.6, decay=2.5, noise=0.0, attack=0.003):
-    n = int(SR * dur)
-    out = [0.0] * n
-    ph = 0.0
-    ratio = f1 / f0
-    ai = 1.0 / max(1, int(SR * attack))
-    rnd = random.random
-    for i in range(n):
-        p = i / n
-        ph += TAU * f0 * (ratio ** p) / SR
-        if wave == 'sine':
-            s = sin(ph)
-        elif wave == 'square':
-            s = 1.0 if (ph % TAU) < PI else -1.0
-        elif wave == 'saw':
-            s = ((ph / TAU) % 1.0) * 2.0 - 1.0
-        else:
-            s = abs(((ph / TAU) % 1.0) - 0.5) * 4.0 - 1.0
-        if noise:
-            s = s * (1.0 - noise) + (rnd() * 2.0 - 1.0) * noise
-        a = i * ai
-        if a > 1.0:
-            a = 1.0
-        out[i] = s * ((1.0 - p) ** decay) * a * vol
-    return out
-
-
-def _noise(dur, vol=0.6, f0=0.6, f1=0.05, decay=2.0):
-    n = int(SR * dur)
-    out = [0.0] * n
-    y = 0.0
-    rnd = random.random
-    for i in range(n):
-        p = i / n
-        a = f0 + (f1 - f0) * p
-        y += a * ((rnd() * 2.0 - 1.0) - y)
-        out[i] = y * ((1.0 - p) ** decay) * vol
-    return out
-
-
-def _hat(dur, vol):
-    n = int(SR * dur)
-    out = [0.0] * n
-    prev = 0.0
-    for i in range(n):
-        x = random.random() * 2.0 - 1.0
-        out[i] = (x - prev) * 0.5 * ((1.0 - i / n) ** 3) * vol
-        prev = x
-    return out
-
-
-def _mix(*parts):
-    n = max(len(p) for p in parts)
-    out = [0.0] * n
-    for p in parts:
-        for i, v in enumerate(p):
-            out[i] += v
-    return out
-
-
-def _cat(*parts):
-    out = []
-    for p in parts:
-        out.extend(p)
-    return out
-
-
-def _siren(dur, vol=0.5):
-    n = int(SR * dur)
-    out = [0.0] * n
-    ph = 0.0
-    for i in range(n):
-        t = i / SR
-        f = 560 + 340 * (0.5 + 0.5 * sin(t * TAU * 1.6))
-        ph += TAU * f / SR
-        s = ((ph / TAU) % 1.0) * 2 - 1
-        env = min(1.0, i / 800) * min(1.0, (n - i) / 3000)
-        out[i] = s * 0.6 * env * vol
-    return out
-
-
-def _hz(semi, base=110.0):
-    return base * (2.0 ** (semi / 12.0))
-
-
-def _render_note(buf, start, freq, dur, vol, wave='saw', decay=6.0, lp=1.0, attack=0.004):
-    n = int(dur * SR)
-    if start >= len(buf):
-        return
-    end = min(len(buf), start + n)
-    total = end - start
-    inc = freq / SR
-    ph = 0.0
-    e = 1.0
-    dm = math.exp(-decay / SR)
-    y = 0.0
-    ai = 1.0 / max(1, int(attack * SR))
-    rel = int(0.02 * SR)
-    for k in range(total):
-        ph += inc
-        if ph >= 1.0:
-            ph -= 1.0
-        if wave == 'saw':
-            s = ph * 2.0 - 1.0
-        elif wave == 'square':
-            s = 1.0 if ph < 0.5 else -1.0
-        elif wave == 'tri':
-            s = abs(ph * 2.0 - 1.0) * 2.0 - 1.0
-        else:
-            s = sin(ph * TAU)
-        if lp < 1.0:
-            y += lp * (s - y)
-            s = y
-        a = k * ai
-        if a > 1.0:
-            a = 1.0
-        r = total - k
-        if r < rel:
-            a *= r / rel
-        buf[start + k] += s * e * a * vol
-        e *= dm
-
-
-def _add_at(buf, start, samples, gain):
-    end = min(len(buf), start + len(samples))
-    for i in range(start, end):
-        buf[i] += samples[i - start] * gain
-
-
-def _compose_music():
-    """Builds 4 layers (bass+pad, drums, arp, lead) of a 4-bar synthwave loop."""
-    step = 0.125
-    nsteps = 64
-    sps = int(SR * step)
-    total = sps * nsteps
-    bass = [0.0] * total
-    drums = [0.0] * total
-    arp = [0.0] * total
-    lead = [0.0] * total
-    chords = [(0, (0, 3, 7)), (-4, (0, 4, 7)), (3, (0, 4, 7)), (-2, (0, 4, 7))]
-    kick = _mix(_sweep(0.2, 165, 42, 'sine', 0.95, 3.0), _noise(0.012, 0.35, 0.9, 0.5, 1.0))
-    snare = _mix(_noise(0.17, 0.55, 0.7, 0.35, 2.0), _sweep(0.09, 210, 150, 'tri', 0.3, 3.0))
-    hat = _hat(0.045, 0.5)
-    ohat = _hat(0.16, 0.4)
-    for bar in range(4):
-        root, tri = chords[bar]
-        b0 = bar * 16
-        for s in (0, 3, 6, 8, 11, 14):
-            f = _hz(root + (12 if s == 14 else 0))
-            _render_note(bass, (b0 + s) * sps, f, 0.17, 0.5, 'saw', 5.0, 0.22)
-        _render_note(bass, b0 * sps, _hz(root + 12), 1.95, 0.13, 'sine', 0.4, 1.0, 0.3)
-        _render_note(bass, b0 * sps, _hz(root + 19), 1.95, 0.10, 'sine', 0.4, 1.0, 0.3)
-        tones = [tri[0], tri[1], tri[2], 12]
-        seq = (0, 1, 2, 3, 2, 1, 2, 3)
-        for s in range(16):
-            f = _hz(root + 24 + tones[seq[s % 8]])
-            _render_note(arp, (b0 + s) * sps, f, 0.12, 0.13, 'square', 12.0, 0.45)
-        for s in (0, 4, 8, 12):
-            _add_at(drums, (b0 + s) * sps, kick, 0.9)
-        for s in (4, 12):
-            _add_at(drums, (b0 + s) * sps, snare, 0.6)
-        for s in range(16):
-            if s % 4 == 2:
-                _add_at(drums, (b0 + s) * sps, ohat, 0.22)
-            elif s % 2 == 0:
-                _add_at(drums, (b0 + s) * sps, hat, 0.24)
-            else:
-                _add_at(drums, (b0 + s) * sps, hat, 0.09)
-    mel = [
-        [(0, 7, 3), (3, 5, 1), (4, 3, 4), (8, 0, 2), (10, 3, 2), (12, 7, 4)],
-        [(0, 5, 3), (3, 3, 1), (4, 0, 4), (8, -4, 2), (10, 0, 2), (12, 5, 4)],
-        [(0, 7, 3), (3, 3, 1), (4, 7, 4), (8, 10, 2), (10, 7, 2), (12, 3, 4)],
-        [(0, 2, 3), (3, 5, 1), (4, 2, 4), (8, -2, 2), (10, 2, 2), (12, 10, 4)],
-    ]
-    for bar in range(4):
-        for s, semi, ln in mel[bar]:
-            _render_note(lead, (bar * 16 + s) * sps, _hz(semi, 440.0), ln * step * 0.95,
-                         0.2, 'saw', 1.6, 0.3, 0.01)
-    out = []
-    for layer in (bass, drums, arp, lead):
-        peak = max(0.001, max(max(layer), -min(layer)))
-        sc = 0.85 / peak
-        out.append(array.array('h', [int(v * sc * 32767) for v in layer]))
-    return out
-
-
-class Audio:
-    """All sound is synthesized at start-up.  Degrades to silence if no mixer."""
-
-    def __init__(self):
-        self.ok = False
-        self.muted = False
-        self.sfx = {}
-        self.last = {}
-        self.layers = []
-        self.vol = [0.0] * 4
-        self._mdata = None
-        self.music_vol = 0.55
-        self.sfx_vol = 0.8
-        self.duck = 1.0
-        self.channels = 1
-        try:
-            if not pygame.mixer.get_init():
-                try:
-                    pygame.mixer.init(SR, -16, 1, 512, allowedchanges=0)
-                except Exception:                     # noqa
-                    pygame.mixer.init(SR, -16, 1, 512)
-            init = pygame.mixer.get_init()
-            if not init or abs(init[1]) != 16:
-                raise RuntimeError('unsupported mixer format')
-            self.channels = init[2]
-            pygame.mixer.set_num_channels(32)
-            pygame.mixer.set_reserved(4)
-            self._build_sfx()
-            self.ok = True
-            threading.Thread(target=self._music_job, daemon=True).start()
-        except Exception as ex:                       # noqa
-            print('[audio disabled]', ex)
-            self.ok = False
-
-    def _snd(self, samples):
-        pk = max(0.001, max(max(samples), -min(samples)))
-        sc = min(1.0, 0.95 / pk)
-        ints = [int(clamp(v * sc, -1, 1) * 32767) for v in samples]
-        if self.channels == 2:
-            ints = [x for v in ints for x in (v, v)]
-        return pygame.mixer.Sound(buffer=array.array('h', ints).tobytes())
-
-    def _build_sfx(self):
-        S = self._snd
-        sh = lambda f0, f1: S(_mix(_sweep(0.085, f0, f1, 'square', 0.35, 2.5),
-                                   _noise(0.03, 0.15, 0.8, 0.3, 1.5)))
-        self.sfx['shoot'] = [sh(1000, 380), sh(880, 340), sh(1150, 420)]
-        self.sfx['hit'] = S(_mix(_noise(0.04, 0.5, 0.8, 0.3, 2.0), _sweep(0.035, 320, 160, 'square', 0.25, 2)))
-        self.sfx['boom'] = [S(_mix(_noise(0.32, 0.8, 0.4, 0.03, 2.0), _sweep(0.32, 150, 38, 'sine', 0.8, 2.0)))
-                            for _ in range(2)]
-        self.sfx['boom_big'] = S(_mix(_noise(0.7, 0.9, 0.35, 0.02, 1.8), _sweep(0.7, 120, 28, 'sine', 0.9, 1.6)))
-        self.sfx['boom_boss'] = S(_mix(_noise(1.8, 0.9, 0.3, 0.012, 1.4), _sweep(1.8, 100, 20, 'saw', 0.6, 1.4)))
-        self.sfx['dash'] = S(_noise(0.26, 0.6, 0.04, 0.55, 1.1))
-        scale = (0, 2, 4, 7, 9, 12, 14, 16)
-        self.sfx['pickup'] = [S(_sweep(0.09, 700 * 2 ** (n / 12), 1050 * 2 ** (n / 12), 'tri', 0.45, 2.0))
-                              for n in scale]
-        arp = [_sweep(0.11, 523 * 2 ** (n / 12), 523 * 2 ** (n / 12), 'square', 0.3, 1.5) for n in (0, 4, 7, 12, 16)]
-        self.sfx['levelup'] = S(_cat(*arp))
-        self.sfx['bomb'] = S(_mix(_noise(1.2, 0.85, 0.4, 0.015, 1.5), _sweep(1.2, 220, 24, 'saw', 0.5, 1.5)))
-        self.sfx['hurt'] = S(_mix(_sweep(0.5, 190, 55, 'saw', 0.6, 1.5), _noise(0.35, 0.5, 0.3, 0.05, 2.0)))
-        self.sfx['shield'] = S(_mix(_sweep(0.3, 900, 300, 'sine', 0.5, 2.0), _sweep(0.3, 1350, 450, 'tri', 0.3, 2.0)))
-        self.sfx['warning'] = S(_siren(1.8))
-        self.sfx['click'] = S(_sweep(0.05, 900, 1500, 'square', 0.25, 2))
-        self.sfx['select'] = S(_cat(_sweep(0.07, 660, 660, 'square', 0.3, 1.5), _sweep(0.12, 990, 990, 'square', 0.3, 1.5)))
-        self.sfx['spawn'] = S(_sweep(0.12, 300, 700, 'sine', 0.3, 2.0))
-        self.sfx['ebullet'] = S(_sweep(0.05, 500, 300, 'tri', 0.18, 2.0))
-        self.sfx['lightning'] = S(_mix(_noise(0.12, 0.6, 0.9, 0.5, 1.2), _sweep(0.12, 1800, 400, 'saw', 0.25, 2)))
-        self.sfx['rail'] = S(_mix(_sweep(0.4, 2400, 200, 'saw', 0.5, 1.5), _noise(0.3, 0.4, 0.8, 0.1, 2)))
-        self.sfx['clear'] = S(_cat(*[_sweep(0.1, 440 * 2 ** (n / 12), 440 * 2 ** (n / 12), 'tri', 0.4, 1.0)
-                                     for n in (0, 4, 7, 12, 7, 12, 16)]))
-        self.sfx['gameover'] = S(_cat(*[_sweep(0.28, 330 * 2 ** (n / 12), 300 * 2 ** (n / 12), 'saw', 0.4, 1.2)
-                                        for n in (0, -2, -5, -9, -14)]))
-
-    def _music_job(self):
-        try:
-            self._mdata = _compose_music()
-        except Exception as ex:                       # noqa
-            print('[music failed]', ex)
-
-    def play(self, name, vol=1.0, gap=0.0):
-        if not self.ok or self.muted:
-            return
-        s = self.sfx.get(name)
-        if s is None:
-            return
-        now = time.perf_counter()
-        if gap and now - self.last.get(name, 0.0) < gap:
-            return
-        self.last[name] = now
-        if isinstance(s, list):
-            s = random.choice(s)
-        ch = s.play()
-        if ch is not None:
-            ch.set_volume(clamp(vol * self.sfx_vol * self.duck, 0, 1))
-
-    def play_idx(self, name, idx, vol=1.0):
-        if not self.ok or self.muted:
-            return
-        lst = self.sfx.get(name)
-        if not lst:
-            return
-        ch = lst[int(clamp(idx, 0, len(lst) - 1))].play()
-        if ch is not None:
-            ch.set_volume(clamp(vol * self.sfx_vol * self.duck, 0, 1))
-
-    def update(self, dt, targets):
-        if not self.ok:
-            return
-        if self._mdata is not None and not self.layers:
-            try:
-                for i, arr in enumerate(self._mdata):
-                    raw = arr
-                    if self.channels == 2:
-                        raw = array.array('h', [x for v in arr for x in (v, v)])
-                    snd = pygame.mixer.Sound(buffer=raw.tobytes())
-                    ch = pygame.mixer.Channel(i)
-                    ch.set_volume(0.0)
-                    ch.play(snd, loops=-1)
-                    ch.pause()
-                    self.layers.append((snd, ch))
-                pygame.mixer.unpause()          # start every layer on the same sample
-            except Exception as ex:               # noqa
-                print('[music start failed]', ex)
-                self.layers = [None]
-            self._mdata = None
-        k = min(1.0, dt * 1.8)
-        for i, item in enumerate(self.layers):
-            if item is None:
-                continue
-            t = 0.0 if self.muted else targets[i]
-            self.vol[i] += (t - self.vol[i]) * k
-            item[1].set_volume(clamp(self.vol[i] * self.music_vol, 0, 1))
-
-    def set_levels(self, master, music, sfx):
-        self.music_vol = master / 100.0 * music / 100.0 * 0.8
-        self.sfx_vol = master / 100.0 * sfx / 100.0
-
-    def set_mute(self, m):
-        if m != self.muted:
-            self.muted = m
-            if m:
-                self.vol = [0.0] * 4
-                for i in range(4):
-                    try:
-                        pygame.mixer.Channel(i).set_volume(0.0)
-                    except Exception:                 # noqa
-                        pass
-
-    def toggle_mute(self):
-        self.muted = not self.muted
-        if self.muted and self.ok:
-            for i in range(4):
-                try:
-                    pygame.mixer.Channel(i).set_volume(0.0)
-                except Exception:                     # noqa
-                    pass
-            self.vol = [0.0] * 4
-
-
-# ------------------------------------------------------------------------------
 # 2b. SETTINGS: schema, graphics presets, key bindings, persistence
 # ------------------------------------------------------------------------------
 CFG = {}                         # live settings; shared with module-level helpers (glow, text ...)
@@ -1371,7 +1020,6 @@ class Beam:
             if not self.fired:
                 self.fired = True
                 g.shake_add(7)
-                g.audio.play('rail', 0.5, 0.2)
             p = g.player
             if not p.dead:
                 x0, y0, x1, y1 = self.ends()
@@ -1638,7 +1286,6 @@ class Turret(Enemy):
                     self.arm += 0.5
                     for k in (0, PI):
                         g.ebullet(self.x, self.y, self.arm + k, sp - 20, 5, C_TURRET)
-                g.audio.play('ebullet', 0.35, 0.08)
             if self.phase_t <= 0:
                 self.resting = True
                 self.t = 1.4
@@ -1860,7 +1507,6 @@ class HydraSat(Enemy):
             base = atan2(p.y - self.y, p.x - self.x)
             for i in (-1, 0, 1) if o.phase > 0 else (0,):
                 g.ebullet(self.x, self.y, base + i * 0.2, 285, 5, o.color)
-            g.audio.play('ebullet', 0.35, 0.08)
 
     def draw(self, surf, g):
         o = self.owner
@@ -1946,7 +1592,6 @@ class Boss(Enemy):
         g.fx.flash(self.x, self.y, 160, self.color, 0.5)
         g.grid.impulse(self.x, self.y, 380, 40)
         g.shake_add(16)
-        g.audio.play('boom_big', 0.8)
         g.banner('PHASE %d' % (ph + 1), self.name, self.color, 1.6)
 
     def pick(self, g):
@@ -1967,7 +1612,6 @@ class Boss(Enemy):
         self.blink_t = 0.55
         self.bx = random.uniform(ARENA.left + 160, ARENA.right - 160)
         self.by = random.uniform(ARENA.top + 120, ARENA.top + 300)
-        g.audio.play('spawn', 0.6)
 
     def update(self, g, dt):
         self.base(dt)
@@ -2093,7 +1737,6 @@ class Boss(Enemy):
                 self.arm += 0.33
                 for i in range(arms):
                     g.ebullet(self.x, self.y, self.arm + i * TAU / arms, 205 + 12 * ph + 6 * lvl, 5, col)
-                g.audio.play('ebullet', 0.3, 0.09)
         elif a == 'aimed':
             if self.fire_t <= 0:
                 self.fire_t = 0.8 - 0.1 * ph
@@ -2101,7 +1744,6 @@ class Boss(Enemy):
                 base = atan2(p.y - self.y, p.x - self.x)
                 for i in range(n):
                     g.ebullet(self.x, self.y, base + (i - (n - 1) / 2.0) * 0.16, 295 + 10 * lvl, 6, col)
-                g.audio.play('ebullet', 0.5, 0.05)
         elif a == 'ring':
             if self.fire_t <= 0:
                 self.fire_t = 1.0 - 0.1 * ph
@@ -2110,7 +1752,6 @@ class Boss(Enemy):
                 for i in range(n):
                     g.ebullet(self.x, self.y, off + i * TAU / n, 185 + 8 * lvl, 5, col)
                 g.fx.ring(self.x, self.y, 120, 0.4, col, 3)
-                g.audio.play('ebullet', 0.5, 0.05)
         elif a == 'summon':
             if not self.did:
                 self.did = True
@@ -2161,7 +1802,6 @@ class Boss(Enemy):
                 for i in range(n):
                     g.ebullet(self.x, self.y, off + i * TAU / n, 235, 5, col)
                 g.fx.ring(self.x, self.y, 150, 0.4, col, 3)
-                g.audio.play('ebullet', 0.5, 0.05)
         elif a == 'rain':
             if self.fire_t <= 0:
                 self.fire_t = 0.95
@@ -2172,7 +1812,6 @@ class Boss(Enemy):
                     if gap <= c <= gap + 2:
                         continue
                     g.ebullet(ARENA.left + c * step + 10, ARENA.top + 6, 0, 150, 7, col, 85)
-                g.audio.play('ebullet', 0.5, 0.05)
 
         elif a == 'curve':
             if self.fire_t <= 0:
@@ -2181,7 +1820,6 @@ class Boss(Enemy):
                 self.arm += 0.37
                 for i in range(arms):
                     g.ebullet(self.x, self.y, self.arm + i * TAU / arms, 185 + 8 * ph, 5, col, 0.0, 0.85 if i % 2 == 0 else -0.85)
-                g.audio.play('ebullet', 0.3, 0.09)
         elif a == 'debris':
             if self.fire_t <= 0:
                 self.fire_t = 0.95 - 0.08 * ph
@@ -2190,14 +1828,12 @@ class Boss(Enemy):
                 for i in range(n):
                     g.ebullet(self.x, self.y, off + i * TAU / n, 130, 8, col, 0.0, 0.55)
                 g.fx.ring(self.x, self.y, 140, 0.5, col, 4)
-                g.audio.play('ebullet', 0.5, 0.05)
         elif a == 'pull':
             if self.fire_t <= 0:
                 self.fire_t = 0.7 - 0.08 * ph
                 base = atan2(p.y - self.y, p.x - self.x)
                 for i in (-1, 0, 1):
                     g.ebullet(self.x, self.y, base + i * 0.2, 280, 6, col)
-                g.audio.play('ebullet', 0.5, 0.05)
             if random.random() < 0.7:
                 ra = random.random() * TAU
                 r0 = 330 + random.random() * 60
@@ -2225,7 +1861,6 @@ class Boss(Enemy):
                 g.shake_add(22)
                 g.fx.ring(self.x, self.y, 520, 0.8, col, 6)
                 g.grid.impulse(self.x, self.y, 520, 60)
-                g.audio.play('boom_big', 0.9)
         elif a == 'spit':
             if self.fire_t <= 0:
                 self.fire_t = 0.55 - 0.06 * ph
@@ -2234,7 +1869,6 @@ class Boss(Enemy):
                 for i in range(n):
                     g.ebullet(self.x, self.y, base + (i - (n - 1) / 2.0) * 0.13, 250 + 15 * ph, 7, col)
                 g.fx.burst(self.x, self.y, col, 6, 160, 0.3)
-                g.audio.play('ebullet', 0.5, 0.05)
         elif a == 'dive':
             self.lt += dt
             if self.lt < 0.75:
@@ -2242,7 +1876,6 @@ class Boss(Enemy):
             elif not self.did:
                 self.did = True
                 g.shake_add(6)
-                g.audio.play('dash', 0.8)
 
     # ---- drawing ----
     def draw(self, surf, g):
@@ -2387,7 +2020,6 @@ class Rammer(Enemy):
             self.t -= dt
             if self.t <= 0:
                 self.st, self.t = 'charge', 1.4
-                g.audio.play('dash', 0.4, 0.1)
         elif st == 'charge':
             sp = 700 + self.wave * 6
             self.vx, self.vy = cos(self.ang) * sp, sin(self.ang) * sp
@@ -2414,7 +2046,6 @@ class Rammer(Enemy):
                     g.fx.burst(self.x, self.y, self.color, 14, 260, 0.5)
                     g.fx.ring(self.x, self.y, 110, 0.4, self.color, 3)
                     g.grid.impulse(self.x, self.y, 160, 14)
-                    g.audio.play('boom', 0.4, 0.05)
         else:
             self.dmg_mult = 1.6
             self.t -= dt
@@ -2473,13 +2104,11 @@ class Sniper(Enemy):
                 g.fx.burst(self.x, self.y, WHITE, 6, 220, 0.25, ang=self.aimang, arc=0.6)
                 self.vx -= cos(self.aimang) * 140
                 self.vy -= sin(self.aimang) * 140
-                g.audio.play('rail', 0.35, 0.1)
                 self.t = random.uniform(2.4, 3.4)
         else:
             self.t -= dt
             if self.t <= 0:
                 self.charge = 1.1
-                g.audio.play('click', 0.5, 0.2)
 
     def draw(self, surf, g):
         s = self.sc()
@@ -2535,7 +2164,6 @@ class Carrier(Enemy):
             m.vx, m.vy = cos(a) * 320, sin(a) * 320
             g.new_enemies.append(m)
         g.fx.ring(self.x, self.y, 80, 0.35, self.color, 3)
-        g.audio.play('spawn', 0.4, 0.1)
 
     def update(self, g, dt):
         self.base(dt)
@@ -2613,7 +2241,6 @@ class Phantom(Enemy):
             self.ghost = self.invuln = True
             self.contact = False
             g.fx.burst(self.x, self.y, self.color, 10, 180, 0.4)
-            g.audio.play('spawn', 0.35, 0.1)
 
     def draw(self, surf, g):
         if self.blink > 0:
@@ -2819,7 +2446,7 @@ UPG = {
     'spread':    _u('SPREAD SHOT', '+1 projectile in a wider fan', 4, (120, 220, 255), 'rare', 'OFFENSE'),
     'pierce':    _u('PIERCING', 'Bullets pass through +1 enemy', 3, (255, 255, 255), 'common', 'OFFENSE'),
     'ricochet':  _u('RICOCHET', 'Bullets bounce off walls +1 time', 3, (140, 255, 140), 'common', 'OFFENSE'),
-    'homing':    _u('HOMING', 'Bullets curve toward enemies', 3, (255, 120, 220), 'common', 'OFFENSE'),
+    'homing':    _u('HOMING', 'Bullets curve toward enemies', 3, (255, 120, 220), 'rare', 'OFFENSE'),
     'chain':     _u('LIGHTNING CATALYST', 'Hits arc to nearby enemies', 4, (170, 140, 255), 'rare', 'OFFENSE'),
     'crit':      _u('CRITICAL STRIKES', '+5% chance for bullets to deal 2.5x damage', 5, (255, 220, 80), 'rare', 'OFFENSE'),
     'explosive': _u('EXPLOSIVE ROUNDS', 'Bullets detonate on impact, hurting nearby enemies', 3, (255, 150, 70), 'rare', 'OFFENSE'),
@@ -3156,7 +2783,6 @@ class Player:
             for i in range(self.mines):
                 g.drop_mine(clamp(self.x + dx * (45 + i * 115), ARENA.left + 20, ARENA.right - 20),
                             clamp(self.y + dy * (45 + i * 115), ARENA.top + 20, ARENA.bottom - 20), self.dmg * (4 + 2 * self.mines))
-        g.audio.play('dash', 0.8)
         g.fx.ring(self.x, self.y, 90, 0.35, C_PLAYER, 3)
         g.grid.impulse(self.x, self.y, 120, 10)
         g.shake_add(4)
@@ -3187,7 +2813,6 @@ class Player:
         self.vx -= c0 * 9
         self.vy -= s0 * 9
         g.grid.nudge(self.x + c0 * 30, self.y + s0 * 30, c0 * 1.5, s0 * 1.5)
-        g.audio.play('shoot', 0.32, 0.045)
         if 'rail' in self.evo and self.shot_n % 5 == 0:
             g.fire_rail(self.x, self.y, self.aim, self.dmg * 6 + 4)
 
@@ -3199,7 +2824,6 @@ class Player:
             self.inv = 1.0
             g.fx.ring(self.x, self.y, 120, 0.5, (120, 220, 255), 4)
             g.fx.burst(self.x, self.y, (120, 220, 255), 26, 300, 0.5)
-            g.audio.play('shield', 0.9)
             g.shake_add(9)
             g.shocks.append(Shock(self.x, self.y, 900, 220, dmg=0, knock=420, clear=True, color=(120, 220, 255)))
             return True
@@ -3250,7 +2874,6 @@ class Player:
                 if 'nova' in self.evo:
                     g.shocks.append(Shock(self.x, self.y, 800, 260, dmg=self.dmg * 6, knock=520, color=(255, 200, 80)))
                     g.fx.ring(self.x, self.y, 260, 0.45, (255, 200, 80), 5)
-                    g.audio.play('boom', 0.6)
                     g.shake_add(7)
         else:
             mx, my = inp['mx'], inp['my']
@@ -3303,7 +2926,6 @@ class Player:
                                 best, bd = e, d2
                         if best is not None:
                             g.fx.bolt(bx, by, best.x, best.y, (120, 255, 255))
-                            g.audio.play('lightning', 0.3, 0.05)
                             g.hit_enemy(best, self.dmg * 1.8, best.x, best.y)
         else:
             self.blade_xy = []
@@ -3448,7 +3070,6 @@ class Director:
             g.banner('WAVE %d' % w, sub, g.pal_accent(), 2.0)
         tier = (w - 1) // 3
         g.set_tier(tier)
-        g.audio.play('click', 0.6)
 
     def update(self, dt):
         g = self.g
@@ -3498,7 +3119,6 @@ class Director:
         g.score += bonus
         g.banner('WAVE CLEARED', '+%d' % bonus, (150, 255, 200), 1.8)
         g.vacuum = True
-        g.audio.play('clear', 0.8)
         p = g.player
         p.shield = p.shield_max
         p.bomb_energy = min(100.0, p.bomb_energy + 20)
@@ -3524,8 +3144,6 @@ class ConfigMixin:
         self.grid.skip = (lvl == 1)
         self.grid_hl = lvl >= 3
         self.grid_glow = lvl >= 4
-        self.audio.set_levels(c['master'], c['music'], c['sfx'])
-        self.audio.set_mute(bool(c['mute']))
         self.fps_cap = 30 if c['fps_cap'] == 0 else 60
         self.diff = DIFFICULTY[c['difficulty']][1:]
         self.fx_k = 0.2 if c['reduce_flash'] else 1.0
@@ -3638,10 +3256,8 @@ class InputMixin:
                 self.reroll()
             elif k in (pygame.K_a, pygame.K_LEFT):
                 self.card_sel = (self.card_sel - 1) % 3 if self.card_sel >= 0 else 0
-                self.audio.play('click', 0.4)
             elif k in (pygame.K_d, pygame.K_RIGHT):
                 self.card_sel = (self.card_sel + 1) % 3 if self.card_sel >= 0 else 2
-                self.audio.play('click', 0.4)
             elif k in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_KP_ENTER):
                 if self.card_sel >= 0:
                     self.pick_card(self.card_sel)
@@ -3650,10 +3266,8 @@ class InputMixin:
         items = self.menu_items()
         if k in (pygame.K_UP, pygame.K_w):
             self.menu_sel = (self.menu_sel - 1) % len(items)
-            self.audio.play('click', 0.4)
         elif k in (pygame.K_DOWN, pygame.K_s):
             self.menu_sel = (self.menu_sel + 1) % len(items)
-            self.audio.play('click', 0.4)
         elif k in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE):
             self.activate(items[self.menu_sel][1])
 
@@ -3662,7 +3276,6 @@ class InputMixin:
         self.menu_sel = 0
         self.shake = self.aberr = self.zoom = self.flash = 0.0
         self.shake_off = (0, 0)
-        self.audio.play('click', 0.5)
 
     def on_click(self, e):
         st = self.state
@@ -3698,7 +3311,6 @@ class InputMixin:
                 if r.collidepoint(e.pos):
                     if self.menu_sel != i:
                         self.menu_sel = i
-                        self.audio.play('click', 0.3)
                     break
         elif st == 'settings':
             self.settings_motion(e)
@@ -3707,7 +3319,6 @@ class InputMixin:
                 if r.collidepoint(e.pos):
                     if self.card_sel != i:
                         self.card_sel = i
-                        self.audio.play('click', 0.3)
                     break
 
     def on_joy_button(self, b):
@@ -3834,7 +3445,6 @@ class InputMixin:
             self.to_title()
         elif key == 'quit':
             self.running = False
-        self.audio.play('click', 0.6)
 
 
 class DemoMixin:
@@ -3954,7 +3564,6 @@ class CardsMixin:
         self.card_t = 0.0
         self.card_sel = -1
         self.state = 'upgrade'
-        self.audio.play('levelup', 0.9)
         p = self.player
         self.fx.ring(p.x, p.y, 420, 0.8, (255, 230, 120), 4)
         self.grid.impulse(p.x, p.y, 400, -22)
@@ -3966,7 +3575,6 @@ class CardsMixin:
         self.cards = self.roll_cards(exclude=set(self.cards))
         self.card_t = 0.15
         self.card_sel = -1
-        self.audio.play('select', 0.6)
 
     def pick_card(self, i):
         if self.state != 'upgrade' or not (0 <= i < len(self.cards)) or self.card_t < 0.45:
@@ -3975,7 +3583,6 @@ class CardsMixin:
         p = self.player
         p.apply(cid, self)
         self.pending_levels -= 1
-        self.audio.play('select', 0.8)
         col = card_meta(cid)['col']
         self.fx.ring(p.x, p.y, 300, 0.6, col, 5)
         self.fx.burst(p.x, p.y, col, 40, 380, 0.8, 3)
@@ -4165,7 +3772,6 @@ class SettingsMixin:
         self.set_slot = 0
         self.listen = None
         self.drag = None
-        self.audio.play('click', 0.6)
 
     def close_settings(self):
         self.listen = None
@@ -4174,7 +3780,6 @@ class SettingsMixin:
         self.state = self.set_from
         self.menu_sel = 1 if self.set_from == 'title' else 2
         self.fade = 0.0
-        self.audio.play('click', 0.5)
 
     def move_sel(self, d):
         rows = self.set_rows()
@@ -4191,7 +3796,6 @@ class SettingsMixin:
         if self.set_scroll > 0 and i - self.set_scroll == 0 and rows[i - 1]['kind'] == 'header':
             self.set_scroll = max(0, i - 1)
         self.set_scroll = int(clamp(self.set_scroll, 0, max(0, len(rows) - self.VIS)))
-        self.audio.play('click', 0.25)
 
     def switch_tab(self, d):
         self.set_tab = (self.set_tab + d) % len(TABS)
@@ -4199,7 +3803,6 @@ class SettingsMixin:
         self.set_scroll = 0
         self.set_slot = 0
         self.listen = None
-        self.audio.play('click', 0.4)
 
     # ---- value editing ----
     def adjust(self, r, d):
@@ -4227,7 +3830,7 @@ class SettingsMixin:
         elif key in PRESET_KEYS:
             c['preset'] = detect_preset(c)
         self.apply_cfg()
-        self.audio.play('click', 0.3)
+
 
     def set_slider_x(self, r, rect, x):
         lo, hi, st, _ = r['spec']
@@ -4246,7 +3849,7 @@ class SettingsMixin:
             self.run_button(r['spec'])
         elif k == 'bind':
             self.listen = (r['spec'], self.set_slot)
-            self.audio.play('click', 0.5)
+
 
     def run_button(self, name):
         c = self.cfg
@@ -4269,7 +3872,7 @@ class SettingsMixin:
         c['preset'] = detect_preset(c)
         self.apply_cfg()
         self.toast('DEFAULTS RESTORED')
-        self.audio.play('select', 0.6)
+
 
     def finish_bind(self, code):
         action, slot = self.listen
@@ -4280,7 +3883,7 @@ class SettingsMixin:
                     self.binds[a][s] = None
                     self.toast('%s UNBOUND FROM %s' % (key_label(code), ACTION_LABEL[a]))
         self.binds[action][slot] = code
-        self.audio.play('select', 0.7)
+
 
     # ---- input ----
     def settings_key(self, e):
@@ -4349,7 +3952,7 @@ class SettingsMixin:
                 elif typ == 'slot':
                     self.set_slot = extra
                     self.listen = (r['spec'], extra)
-                    self.audio.play('click', 0.5)
+
                 elif typ == 'row':
                     self.activate_row(r)
             return
@@ -4528,8 +4131,8 @@ class ViewMixin:
             draw_text(scr, 'BEST  ' + format(self.hi, ','), 26, (255, 230, 120), W / 2, 258, 'center', glow=0.7)
         self.draw_menu(scr, 452, 52, 34)
 
-        if not self.audio.ok:
-            draw_text(scr, 'AUDIO ERROR', 20, (200, 100, 100), 20, H - 26, 'midleft', glow=0)
+
+
 
     def draw_cursor(self, scr):
         mx, my = pygame.mouse.get_pos()
@@ -4620,7 +4223,7 @@ class Game(ConfigMixin, InputMixin, DemoMixin, CardsMixin, SettingsMixin, ViewMi
         hi = saved.get('hi', 0)
         self.hi = int(hi) if isinstance(hi, (int, float)) else 0
         self.rend = Renderer(screen)
-        self.audio = Audio()
+
         self.grid = Grid(40)
         self.stars = Stars()
         self.nebula = Nebula()
@@ -4743,7 +4346,7 @@ class Game(ConfigMixin, InputMixin, DemoMixin, CardsMixin, SettingsMixin, ViewMi
         self.fade = 1.0
         self.new_hi = False
         self.director.timer = 1.4
-        self.audio.play('select', 0.8)
+
         self.grid.impulse(W / 2, H / 2, 600, -30)
         self.fx.ring(W / 2, H / 2, 600, 0.9, self.pal_accent(), 4)
 
@@ -4866,7 +4469,7 @@ class Game(ConfigMixin, InputMixin, DemoMixin, CardsMixin, SettingsMixin, ViewMi
                 x = clamp(cx + cos(a) * rr, ARENA.left + 30, ARENA.right - 30)
                 y = clamp(cy + sin(a) * rr, ARENA.top + 30, ARENA.bottom - 30)
             self.add_spawn(kind, x, y, 0.9 + i * 0.04)
-        self.audio.play('spawn', 0.4, 0.1)
+
 
     def spawn_boss(self, wave):
         kind = ('warden', 'hydra', 'archon', 'singularity', 'leviathan')[(wave // 5 - 1) % 5]
@@ -4874,7 +4477,7 @@ class Game(ConfigMixin, InputMixin, DemoMixin, CardsMixin, SettingsMixin, ViewMi
         self.boss = b
         self.new_enemies.append(b)
         self.banner('WARNING', b.name, b.color, 2.6)
-        self.audio.play('warning', 0.9)
+
         self.shake_add(6)
 
     def update_spawns(self, dt):
@@ -4909,7 +4512,7 @@ class Game(ConfigMixin, InputMixin, DemoMixin, CardsMixin, SettingsMixin, ViewMi
             self.combo_pop = 1.0
             if self.cfg['dmg_numbers']:
                 self.fx.text(x, y - 30, 'x%.1f' % self.mult, (255, 230, 120), 36, 1.1)
-            self.audio.play('select', 0.35, 0.1)
+
         self.max_mult = max(self.max_mult, self.mult)
         pts = int(base * self.mult)
         self.score += pts
@@ -4932,7 +4535,7 @@ class Game(ConfigMixin, InputMixin, DemoMixin, CardsMixin, SettingsMixin, ViewMi
                 p.bomb_charges += 1
                 p.bomb_energy -= 100
                 self.fx.text(p.x, p.y - 44, 'BOMB READY', (255, 200, 80), 28, 1.2)
-                self.audio.play('select', 0.7)
+
             else:
                 p.bomb_energy = 100.0
         return pts
@@ -4942,7 +4545,7 @@ class Game(ConfigMixin, InputMixin, DemoMixin, CardsMixin, SettingsMixin, ViewMi
             return
         if e.invuln:
             self.fx.burst(x, y, WHITE, 2, 140, 0.2, 2)
-            self.audio.play('hit', 0.25, 0.05)
+
             return
         if e.shielded:
             dmg *= 0.4
@@ -4955,7 +4558,7 @@ class Game(ConfigMixin, InputMixin, DemoMixin, CardsMixin, SettingsMixin, ViewMi
                 self.fx.text(x, y - 14, 'CRIT', (255, 230, 90), 24, 0.6)
         else:
             self.fx.burst(x, y, e.color, 3, 170, 0.35, 2)
-        self.audio.play('hit', 0.3, 0.04)
+
         if e.hp <= 0:
             self.kill_enemy(e)
 
@@ -4973,7 +4576,7 @@ class Game(ConfigMixin, InputMixin, DemoMixin, CardsMixin, SettingsMixin, ViewMi
     def explode_at(self, x, y, r, dmg, skip, ignite=False):
         self.fx.ring(x, y, r, 0.25, (255, 170, 80), 2)
         self.fx.burst(x, y, (255, 170, 80), 5, 180, 0.3)
-        self.audio.play('boom', 0.22, 0.06)
+
         for e in self.enemies:
             if e is skip or e.dead or e.spawn_t > 0 or e.ghost:
                 continue
@@ -5012,7 +4615,7 @@ class Game(ConfigMixin, InputMixin, DemoMixin, CardsMixin, SettingsMixin, ViewMi
                 self.shocks.append(Shock(m.x, m.y, 800, 135, dmg=m.dmg, knock=260, color=col))
                 self.fx.explosion(m.x, m.y, col, 1.0)
                 self.grid.impulse(m.x, m.y, 160, 14)
-                self.audio.play('boom', 0.5, 0.04)
+
                 self.shake_add(3)
             else:
                 keep.append(m)
@@ -5028,7 +4631,6 @@ class Game(ConfigMixin, InputMixin, DemoMixin, CardsMixin, SettingsMixin, ViewMi
             self.add_kill(e.score, e.x, e.y, e.color)
         self.fx.explosion(e.x, e.y, e.color, pw)
         self.grid.impulse(e.x, e.y, 90 + e.r * 3, 6 + e.r * 0.5)
-        self.audio.play('boom' if pw < 1.6 else 'boom_big', 0.45 + pw * 0.15, 0.03)
         self.spawn_shards(e.x, e.y, e.shards)
         if e.big:
             self.stop(3)
@@ -5069,7 +4671,6 @@ class Game(ConfigMixin, InputMixin, DemoMixin, CardsMixin, SettingsMixin, ViewMi
         self.seq = [[i * 0.1, e.x + random.uniform(-70, 70), e.y + random.uniform(-70, 70), e.color,
                      random.uniform(0.8, 2.0)] for i in range(14)]
         self.banner('BOSS DEFEATED', '+%d' % (e.score * 1), (255, 230, 120), 2.6)
-        self.audio.play('boom_boss', 1.0)
         self.grid.impulse(e.x, e.y, 700, 70)
         self.fx.ring(e.x, e.y, 900, 1.2, e.color, 8)
 
@@ -5081,7 +4682,6 @@ class Game(ConfigMixin, InputMixin, DemoMixin, CardsMixin, SettingsMixin, ViewMi
             s[0] -= dt
             if s[0] <= 0:
                 self.fx.explosion(s[1], s[2], s[3], s[4])
-                self.audio.play('boom', 0.6, 0.02)
                 self.shake_add(5)
                 self.grid.impulse(s[1], s[2], 200, 15)
             else:
@@ -5094,7 +4694,6 @@ class Game(ConfigMixin, InputMixin, DemoMixin, CardsMixin, SettingsMixin, ViewMi
         self.fx.ring(p.x, p.y, 700, 0.7, WHITE, 8)
         self.fx.ring(p.x, p.y, 500, 0.9, self.pal_accent(), 4)
         self.fx.flash(p.x, p.y, 300, WHITE, 0.4)
-        self.audio.play('bomb', 1.0)
         self.shake_add(28)
         self.aberr = 12
         self.zoom = 0.05
@@ -5112,7 +4711,6 @@ class Game(ConfigMixin, InputMixin, DemoMixin, CardsMixin, SettingsMixin, ViewMi
                 self.hit_enemy(e, dmg, e.x, e.y)
         self.fx.rail(x, y, x1, y1, (255, 255, 255))
         self.fx.burst(x + cos(ang) * 30, y + sin(ang) * 30, WHITE, 12, 400, 0.4, ang=ang, arc=0.5)
-        self.audio.play('rail', 0.8, 0.08)
         self.shake_add(4)
 
     def chain_lightning(self, src, dmg, jumps):
@@ -5130,7 +4728,6 @@ class Game(ConfigMixin, InputMixin, DemoMixin, CardsMixin, SettingsMixin, ViewMi
             if best is None:
                 break
             self.fx.bolt(cur.x, cur.y, best.x, best.y, col)
-            self.audio.play('lightning', 0.3, 0.06)
             self.hit_enemy(best, dmg, best.x, best.y)
             visited.add(best)
             cur = best
@@ -5146,7 +4743,6 @@ class Game(ConfigMixin, InputMixin, DemoMixin, CardsMixin, SettingsMixin, ViewMi
         self.chain = 0
         self.mult = 1.0
         self.combo_t = 0.0
-        self.audio.play('hurt', 1.0)
         self.fx.burst(p.x, p.y, C_PLAYER, 30, 320, 0.6)
         self.fx.ring(p.x, p.y, 200, 0.5, (255, 100, 120), 5)
         self.grid.impulse(p.x, p.y, 260, 30)
@@ -5166,7 +4762,6 @@ class Game(ConfigMixin, InputMixin, DemoMixin, CardsMixin, SettingsMixin, ViewMi
             self.fx.burst(p.x, p.y, (255, 190, 70), 60, 520, 1.0, 3)
             self.fx.flash(p.x, p.y, 320, (255, 190, 70), 0.5)
             self.banner('- PHOENIX PROTOCOL -', 'HEALTH RESTORED', (255, 190, 70), 2.2)
-            self.audio.play('bomb', 1.0)
             self.shake_add(26)
             self.flash = 0.8
             self.grid.impulse(p.x, p.y, 700, 60)
@@ -5178,7 +4773,6 @@ class Game(ConfigMixin, InputMixin, DemoMixin, CardsMixin, SettingsMixin, ViewMi
             self.fx.explosion(p.x + random.uniform(-14, 14), p.y + random.uniform(-14, 14), C_PLAYER, 2.2)
         self.fx.ring(p.x, p.y, 700, 1.0, WHITE, 6)
         self.fx.burst(p.x, p.y, WHITE, 60, 500, 1.0, 3)
-        self.audio.play('boom_boss', 1.0)
         self.slowmo(0.3, 1.5)
         self.flash = 1.0
         self.shake_add(34)
@@ -5194,7 +4788,6 @@ class Game(ConfigMixin, InputMixin, DemoMixin, CardsMixin, SettingsMixin, ViewMi
         if self.new_hi:
             self.hi = self.score
             self.save()
-        self.audio.play('gameover', 0.9)
 
     # ---------------------------------------------------------------- leveling
     def level_up(self):
@@ -5511,7 +5104,6 @@ class Game(ConfigMixin, InputMixin, DemoMixin, CardsMixin, SettingsMixin, ViewMi
                 else:
                     self.pick_idx = 0
                 self.pick_t = 0.35
-                self.audio.play_idx('pickup', self.pick_idx, 0.5)
                 self.fx.burst(s.x, s.y, C_SHARD, 3, 100, 0.25, 2)
                 continue
             keep.append(s)
@@ -5644,8 +5236,6 @@ class Game(ConfigMixin, InputMixin, DemoMixin, CardsMixin, SettingsMixin, ViewMi
             self.step(DT)
         if n == 4:
             self.acc = 0.0
-        self.audio.duck = 0.3 if self.demo_active() else 1.0
-        self.audio.update(real_dt, self.music_targets())
         self.draw()
         self.adapt_quality(real_dt)
 

@@ -1,0 +1,74 @@
+{
+ "cfg": {
+  "preset": 5,
+  "auto_perf": true,
+  "auto_fps": 44,
+  "fps_cap": 1,
+  "bloom": 3,
+  "bloom_amt": 100,
+  "aberration": 2,
+  "grain": false,
+  "scanlines": true,
+  "vignette": true,
+  "glow": 1,
+  "particles": 3,
+  "grid": 3,
+  "nebula": true,
+  "stars": 2,
+  "trails": true,
+  "shake": 100,
+  "zoom": true,
+  "hitstop": true,
+  "flash": 100,
+  "master": 100,
+  "music": 70,
+  "sfx": 80,
+  "mute": false,
+  "difficulty": 1,
+  "autofire": false,
+  "aim_line": false,
+  "crosshair": 0,
+  "cross_col": 0,
+  "dmg_numbers": true,
+  "hints": true,
+  "show_fps": false,
+  "bullet_outline": false,
+  "reduce_flash": false,
+  "save": true
+ },
+ "binds": {
+  "up": [
+   119,
+   1073741906
+  ],
+  "down": [
+   115,
+   1073741905
+  ],
+  "left": [
+   97,
+   1073741904
+  ],
+  "right": [
+   100,
+   1073741903
+  ],
+  "fire": [
+   -1,
+   null
+  ],
+  "dash": [
+   32,
+   null
+  ],
+  "bomb": [
+   -3,
+   1073742049
+  ],
+  "pause": [
+   27,
+   112
+  ]
+ },
+ "hi": 0
+}
